@@ -1,12 +1,20 @@
-// News Image 20261129 — entry program (Node 22, standard library only).
+// News Image 20261129 v2 — entry program (Node 22, standard library only).
 //
-// Copies the front-page image beside this file to /output/entry.png
-// (or $MAKEFUN_OUTPUT_DIR/entry.png outside the grader's container).
-// Before copying it checks the picture against the gate limits: it must be
-// a PNG of at most 1 MiB and at most 1024 by 1024 pixels. A picture past
-// a limit is refused loudly on stderr and nothing is written, so a bad
-// image fails the run instead of silently reaching the judge. A good
-// picture is copied byte for byte, so repeated runs write identical bytes.
+// The front page itself lives beside this file as entry.png: a visual
+// newspaper page for Sunday 29 November 2026, six illustrated stories
+// (Spain votes right, Pakistan's troops for Saudi Arabia, tankers hit by
+// mines in Hormuz, Russia's drone war, 2,000 migrants reach Crete,
+// Netanyahu's unity bid collapses). This program's only job is to carry
+// that picture to the grader's output file, /output/entry.png (or
+// $MAKEFUN_OUTPUT_DIR/entry.png when the variable is set), byte for byte.
+//
+// Before it copies anything it reads the picture's header and refuses to
+// run when the picture is not a PNG, is larger than 1 MiB, or is larger
+// than 1024 by 1024 pixels, so a bad picture fails loudly here instead
+// of reaching the judge. After the copy it reads the target back and
+// checks the size and the header match, so a short write is caught too.
+// A good picture copies identically on every run: the program has no
+// network, no clock and no randomness anywhere in it.
 //
 // Run it: mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
@@ -23,44 +31,54 @@ const source = join(here, IMAGE);
 const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const target = join(outDir, IMAGE);
 
-// Read the picture's header: the 8-byte PNG signature, then the IHDR
-// chunk, whose first eight data bytes are the width and height.
-function pngSize(head: Buffer): { width: number; height: number } | null {
-  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+// The first 24 bytes of a PNG are its 8-byte signature and then the IHDR
+// chunk: four length bytes, the letters IHDR, and the width and height
+// as big-endian 32-bit numbers. Anything else is not a PNG at all.
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function readPngSize(head: Buffer): { width: number; height: number } | null {
   if (head.length < 24) return null;
-  for (let i = 0; i < signature.length; i += 1) {
-    if (head[i] !== signature[i]) return null;
+  for (let i = 0; i < PNG_SIGNATURE.length; i += 1) {
+    if (head[i] !== PNG_SIGNATURE[i]) return null;
   }
   if (head.toString('ascii', 12, 16) !== 'IHDR') return null;
   return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
 }
 
-const bytes = statSync(source).size;
-const head = readFileSync(source).subarray(0, 24);
-const size = pngSize(head);
+const sourceBytes = statSync(source).size;
+const sourceHead = readFileSync(source).subarray(0, 24);
+const sourceSize = readPngSize(sourceHead);
 
-const problems: string[] = [];
-if (size === null) problems.push(`${IMAGE} is not a PNG file`);
-if (bytes > MAX_BYTES) problems.push(`${IMAGE} is ${bytes.toLocaleString('en-US')} bytes (max ${MAX_BYTES.toLocaleString('en-US')})`);
-if (size !== null && (size.width > MAX_SIDE || size.height > MAX_SIDE)) {
-  problems.push(`${IMAGE} is ${size.width}x${size.height} pixels (max ${MAX_SIDE}x${MAX_SIDE})`);
+const faults: string[] = [];
+if (sourceSize === null) faults.push(`${IMAGE} is not a PNG file`);
+if (sourceBytes > MAX_BYTES) {
+  faults.push(`${IMAGE} is ${sourceBytes.toLocaleString('en-US')} bytes, over the ${MAX_BYTES.toLocaleString('en-US')} byte cap`);
 }
-if (problems.length > 0) {
-  for (const line of problems) console.error(`main.ts: refusing ${IMAGE}: ${line}`);
+if (sourceSize !== null && (sourceSize.width > MAX_SIDE || sourceSize.height > MAX_SIDE)) {
+  faults.push(`${IMAGE} is ${sourceSize.width}x${sourceSize.height} pixels, over the ${MAX_SIDE}x${MAX_SIDE} cap`);
+}
+if (faults.length > 0) {
+  for (const fault of faults) console.error(`main.ts: refusing ${IMAGE}: ${fault}`);
   process.exit(1);
 }
 
 mkdirSync(outDir, { recursive: true });
 copyFileSync(source, target);
 
-// Verify the copy: the target must exist, hold the same number of bytes,
-// and still parse as the same PNG, so a partial or failed copy is caught
-// here instead of reaching the judge.
-const written = statSync(target).size;
+// Read the copy back: same byte count and same picture size, or the run
+// is a failure and says so instead of pretending it wrote the picture.
+const writtenBytes = statSync(target).size;
 const writtenHead = readFileSync(target).subarray(0, 24);
-const writtenSize = pngSize(writtenHead);
-if (written !== bytes || writtenSize === null || writtenSize.width !== size!.width || writtenSize.height !== size!.height) {
-  console.error(`main.ts: copy check failed for ${target}: wrote ${written.toLocaleString('en-US')} bytes, expected ${bytes.toLocaleString('en-US')}`);
+const writtenSize = readPngSize(writtenHead);
+if (
+  writtenBytes !== sourceBytes ||
+  writtenSize === null ||
+  writtenSize.width !== sourceSize!.width ||
+  writtenSize.height !== sourceSize!.height
+) {
+  console.error(
+    `main.ts: copy check failed for ${target}: wrote ${writtenBytes.toLocaleString('en-US')} bytes, expected ${sourceBytes.toLocaleString('en-US')}`,
+  );
   process.exit(1);
 }
-console.log(`main.ts: wrote ${target} (${bytes.toLocaleString('en-US')} bytes, ${size!.width}x${size!.height} pixels)`);
+console.log(`main.ts: wrote ${target} (${sourceBytes.toLocaleString('en-US')} bytes, ${sourceSize!.width}x${sourceSize!.height} pixels)`);
